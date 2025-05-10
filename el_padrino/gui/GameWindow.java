@@ -271,7 +271,6 @@ public class GameWindow {
                 int x = (int) (centerX + radius * Math.cos(i * angleStep) - pref.width / 2);
                 int y = (int) (centerY + radius * Math.sin(i * angleStep) - pref.height / 2);
 
-                // Clamp to keep inside bounds (optional)
                 x = Math.max(0, Math.min(x, width - pref.width));
                 y = Math.max(0, Math.min(y, height - pref.height));
 

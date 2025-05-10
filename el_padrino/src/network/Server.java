@@ -6,23 +6,48 @@ import game.player.*;
 import java.io.*;
 import java.net.*;
 import java.util.*;
-
+/**
+ * Server class responsible for managing the Mafia game's server-side logic.
+ * It handles client connections, role distribution, game state (day/night phases),
+ * player communication, and voting mechanisms.
+ */
 public class Server {
     private ServerSocket serverSocket;
+
+    //Stores PrintWriters for all connected clients for broadcasting messages.
     private final List<PrintWriter> clientWriters = Collections.synchronizedList(new ArrayList<>());
+
+    //Maps each client writer to their chosen username.
     private final Map<PrintWriter, String> playerNames = Collections.synchronizedMap(new HashMap<>());
+
+    //Maps each client writer to their player index in the game.
     private final Map<PrintWriter, Integer> playerIndexes = Collections.synchronizedMap(new HashMap<>());
 
+    //Stores votes cast during the day phase: voter index → target index.
     private final Map<Integer, Integer> dayVotes = new HashMap<>();
+
+    //Stores mafia votes during the night phase: mafia index → target index.
     private final Map<Integer, Integer> mafiaVotes = new HashMap<>();
 
+    // Number of players expected to join before the game starts.
     private int expectedPlayerCount = 4;
+
+    //Instance of the Game object that manages roles and game state.
     private Game game;
 
+    /**
+     * Sets the number of players required to start the game.
+     * @param count the number of players
+     */
     public void setExpectedPlayerCount(int count) {
         this.expectedPlayerCount = count;
     }
 
+    /**
+     * Starts the server on the specified port. Accepts client connections and
+     * spawns a new thread to handle each client.
+     * @param port the port number to bind the server to
+     */
     public void start(int port) {
         try {
             serverSocket = new ServerSocket(port);
@@ -42,20 +67,26 @@ public class Server {
         }
     }
 
+    //Inner class to handle individual client communication in a separate thread.
     private class ClientHandler implements Runnable {
         private final Socket socket;
         private final PrintWriter out;
 
+        //Constructs a ClientHandler for a specific client socket and output stream.
         ClientHandler(Socket socket, PrintWriter out) {
             this.socket = socket;
             this.out = out;
         }
 
+        /**
+         * Main run method that listens to client messages and processes game commands.
+         */
         public void run() {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
                 String inputLine;
                 while ((inputLine = reader.readLine()) != null) {
 
+                    // Handle player username registration
                     if (inputLine.startsWith("USERNAME:")) {
                         String username = inputLine.substring("USERNAME:".length()).trim();
                         int index = clientWriters.indexOf(out);
@@ -68,12 +99,14 @@ public class Server {
                         }
                     }
 
+                    // Handle general chat messages
                     else if (inputLine.startsWith("CHAT:")) {
                         String username = playerNames.get(out);
                         String message = inputLine.substring("CHAT:".length()).trim();
                         broadcast("CHAT:" + username + ": " + message);
                     }
 
+                    // Handle voting during the day phase
                     else if (inputLine.startsWith("VOTE:")) {
                         int target = Integer.parseInt(inputLine.substring("VOTE:".length()).trim());
                         int voter = playerIndexes.get(out);
@@ -85,6 +118,7 @@ public class Server {
                         }
                     }
 
+                    // Handle mafia voting during the night phase
                     else if (inputLine.startsWith("MAFIA_VOTE:")) {
                         int target = Integer.parseInt(inputLine.substring("MAFIA_VOTE:".length()).trim());
                         int mafia = playerIndexes.get(out);
@@ -96,10 +130,10 @@ public class Server {
                         }
                     }
 
+                    // Handle sheriff role check at night
                     else if (inputLine.startsWith("SHERIF_CHECK:")) {
                         int target = Integer.parseInt(inputLine.substring("SHERIF_CHECK:".length()).trim());
                         int sender = playerIndexes.get(out);
-
                         Player[] players = game.getPlayers();
                         if (players[sender] instanceof Sherif) {
                             String roleName = game.checkRole(target);
@@ -118,6 +152,7 @@ public class Server {
         }
     }
 
+    // Initializes the game, assigns roles, and notifies all players of their roles.
     private void startGame() {
         game = new Game(expectedPlayerCount, expectedPlayerCount / 3);
         Player[] players = new Player[expectedPlayerCount];
@@ -136,6 +171,7 @@ public class Server {
         startNightPhase();
     }
 
+    //Starts the night phase, enables night chat for mafia, and waits 30 seconds for mafia votes.
     private void startNightPhase() {
         game.startNightPhase();
         mafiaVotes.clear();
@@ -154,11 +190,13 @@ public class Server {
             @Override
             public void run() {
                 checkUnanimousMafiaVote();
-                broadcast("CLEAR_CHAT"); // ✅ clear chat for everyone after night ends
+                broadcast("CLEAR_CHAT");
             }
         }, 30_000); // 30 seconds
     }
 
+    /* Checks if all mafia members unanimously voted for the same target.
+    If so, eliminates the player and transitions to the day phase. */
     private void checkUnanimousMafiaVote() {
         Map<Integer, Integer> voteCounts = new HashMap<>();
         for (int vote : mafiaVotes.values()) {
@@ -172,9 +210,10 @@ public class Server {
             checkWinCondition();
         }
 
-        startDayPhase(); // Move to day after vote check
+        startDayPhase();
     }
 
+    // Starts the day phase and notifies all clients.
     private void startDayPhase() {
         game.startDayPhase();
         dayVotes.clear();
@@ -182,6 +221,7 @@ public class Server {
         for (PrintWriter writer : clientWriters) writer.println("DAY_START");
     }
 
+    //Counts day votes, eliminates the player with the most votes, and checks win conditions.
     private void countVotesAndEliminate() {
         Map<Integer, Integer> voteCount = new HashMap<>();
         for (int votedFor : dayVotes.values()) {
@@ -206,6 +246,7 @@ public class Server {
         startNightPhase();
     }
 
+    //Checks if the game has reached a win condition and announces the winner.
     private void checkWinCondition() {
         int red = 0, black = 0;
         for (Player p : game.getPlayers()) {
@@ -218,6 +259,7 @@ public class Server {
         else if (red <= black) broadcast("GAME_OVER:Black");
     }
 
+    //Sends a message to all connected clients.
     private void broadcast(String message) {
         for (PrintWriter writer : clientWriters) {
             writer.println(message);
